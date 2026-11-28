@@ -19,18 +19,12 @@ Sprout is split into 19 independent services in Java 21 and Spring Boot 3, an An
 Postgres and NATS. Each service owns one responsibility and its own database schema. No service reads
 another's tables; all communication goes through published [contracts](contracts.md).
 
-```
-                                    +--------------------+
-                                    |      Gateway       |
-                                    +---------+----------+
-                                              |
-                   +--------------------------+--------------------------+
-                   |                          |                          |
-        +----------v---------+     +----------v---------+     +----------v---------+
-        |   Trading Host     |     |     Money Host     |     |    Street Host     |
-        | marketdata, orders |     | accounts, payments |     | bank, exchange     |
-        | plans, habits      |     | ledger, settlement |     | clearing, demat    |
-        +--------------------+     +--------------------+     +--------------------+
+```mermaid
+flowchart TB
+  gw[Gateway]
+  gw --> trading["Trading Host<br/>marketdata, orders<br/>plans, habits"]
+  gw --> money["Money Host<br/>accounts, payments<br/>ledger, settlement"]
+  gw --> street["Street Host<br/>bank, exchange<br/>clearing, demat"]
 ```
 
 The market simulates twenty fictional companies whose prices behave like a real market ([ADR-008](decisions.md#adr-008-simulated-market)).
@@ -51,10 +45,14 @@ Sprout runs across two physical machines that form two active cells ([ADR-027](d
 Both cells are reached through Cloudflare tunnels behind the public address (`sprout-saiworks.nncs.in`).
 Each cell runs the full stack and serves its own partition of customers, split **35 : 65** between the phone and the laptop based on measured peak capacity.
 
-```
-Users ---> Cloudflare tunnels ---> Region A (phone, Termux)   <--- logical replication ---> Region B (laptop, Docker)
-                                         |                                                        |
-                                         +----------------> Witness (Worker) <--------------------+
+```mermaid
+flowchart LR
+  users([Users]) --> cf[Cloudflare tunnels]
+  cf --> a["Region A<br/>(phone, Termux)"]
+  cf --> b["Region B<br/>(laptop, Docker)"]
+  a <-->|logical replication| b
+  a --> witness["Witness (Worker)"]
+  b --> witness
 ```
 
 Each cell maintains a logical replication copy of the other cell's Postgres database, plus a local journal of recent writes.
@@ -66,8 +64,13 @@ A third party neither cell controls—a Cloudflare Worker and Durable Object cal
 
 When a customer places an order, the request travels through four stages: **orders -> ledger -> exchange -> portfolio**.
 
-```
-Customer ---> Gateway ---> Orders (OMS) ---> Ledger (hold funds) ---> Exchange (fill) ---> Portfolio (holdings/charges)
+```mermaid
+flowchart LR
+  customer([Customer]) --> gw[Gateway]
+  gw --> oms["Orders<br/>(OMS)"]
+  oms --> led["Ledger<br/>(hold funds)"]
+  led --> ex["Exchange<br/>(fill)"]
+  ex --> port["Portfolio<br/>(holdings/charges)"]
 ```
 
 1. **Orders (OMS)**: The customer submits an order with an `Idempotency-Key`. The gateway verifies the RS256 JWT access token, checks per-client rate limits, and forwards the request. The order service checks trading hours and instrument rules with market data, and acquires a per-customer lock.

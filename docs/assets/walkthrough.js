@@ -319,7 +319,7 @@
       if (updateHash) {
         const targetHash = `#step-${stepNum}`;
         if (window.location.hash !== targetHash) {
-          history.pushState(null, '', targetHash);
+          history.replaceState(history.state, '', targetHash);
         }
       }
 
@@ -359,7 +359,7 @@
       this.toggleBtn.setAttribute('aria-label', 'Walk me through it');
 
       if (updateHash && window.location.hash && window.location.hash.startsWith('#step-')) {
-        history.pushState(null, '', window.location.pathname + window.location.search);
+        history.replaceState(history.state, '', window.location.pathname + window.location.search);
       }
 
       // Scroll to current step title in page mode
