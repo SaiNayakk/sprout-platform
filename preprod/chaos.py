@@ -5,6 +5,7 @@
 Each experiment breaks one thing on purpose, observes, puts it back, and writes OUT_DIR/<id>.json:
 its hypothesis, what was observed, and each check with pass or fail. Exits non-zero if any fails.
 """
+import concurrent.futures
 import json
 import os
 import subprocess
@@ -340,7 +341,8 @@ def chaos_05():
          ("the bank's side matches", bank == "99250.00")])
 
 
-def recon_01():
+def _ledger_bank_invariants():
+    """Returns (assets, liabilities, ledger_bank, bank_holds, stuck_withdrawals) from one consistent snapshot."""
     ledger_bank = sql("SELECT balance_paise FROM ledger.accounts WHERE name = 'sprout:bank'") or 0
     bank_holds = sql("SELECT balance_paise FROM bank.accounts WHERE vpa = 'sprout@sproutbank'") or 0
     def books():    # one snapshot, so a posting between two reads cannot unbalance it; the sandbox keeps trading meanwhile
@@ -351,6 +353,11 @@ def recon_01():
     wait_until(lambda: seen.append(books()) or seen[-1][0] == seen[-1][1], 30, 1)
     assets, liabilities = seen[-1]
     stuck = sql("SELECT COUNT(*) FROM payments.withdrawals WHERE status = 'PROCESSING'")
+    return assets, liabilities, ledger_bank, bank_holds, stuck
+
+
+def recon_01():
+    assets, liabilities, ledger_bank, bank_holds, stuck = _ledger_bank_invariants()
     rupees = lambda p: f"₹{p / 100:,.2f}"
     return result(
         "RECON-01", "The books agree with the bank",
@@ -651,9 +658,59 @@ def recon_04():
          ("all seven checks ran", len(checks) == 7)])
 
 
+def chaos_27():
+    ip = "198.19.209.1"
+    token = customer(ip)
+    fund(token, ip, "1000")
+    before = call("GET", "/api/bank/v1/accounts/me", token=token, ip="198.19.209.2")
+    compose("pause", "street")
+    try:
+        # 12 concurrent requests all connect to the paused container and wait out the gateway's 5 s timeout,
+        # pushing the 20-call sliding window over the 50% failure threshold to open the circuit breaker.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+            futs = [pool.submit(call, "GET", "/api/bank/v1/accounts/me", None, token, f"198.19.209.{10 + i}", 15)
+                    for i in range(12)]
+            slow_batch = [f.result() for f in futs]
+        timeouts = [r for r in slow_batch if r[0] == 504]
+        fast = [call("GET", "/api/bank/v1/accounts/me", token=token, ip=f"198.19.209.{30 + i}") for i in range(3)]
+        unrelated = {
+            "identity": call("GET", "/api/identity/v1/users/me", token=token, ip="198.19.209.40"),
+            "marketdata": call("GET", "/api/marketdata/v1/quotes?symbols=HARBOR", token=token, ip="198.19.209.41"),
+            "accounts": call("GET", "/api/accounts/v1/accounts/me", token=token, ip="198.19.209.42"),
+            "oms": call("GET", "/api/oms/v1/orders", token=token, ip="198.19.209.43"),
+        }
+    finally:
+        compose("unpause", "street")
+    wait_until(all_healthy, 60, 1)
+    # Wait past the breaker's 10 s open window, then confirm 3 half-open probes close it cleanly.
+    recovered = wait_until(lambda: call("GET", "/api/bank/v1/accounts/me", token=token, ip="198.19.209.50")[0] == 200, 30, 1)
+    after_calls = [call("GET", "/api/bank/v1/accounts/me", token=token, ip=f"198.19.209.{60 + i}") for i in range(3)]
+    assets, liabilities, ledger_bank, bank_holds, stuck = _ledger_bank_invariants()
+    available, withdrawing, bank_bal = balances(token, ip)
+    return result(
+        "CHAOS-27", "A service is slow",
+        "With a downstream service stalled beyond the gateway's 5 s budget, requests time out as 504 at ~5 s, "
+        "repeated timeouts open the route's circuit breaker so callers fail fast with 503 and Retry-After, "
+        "unrelated flows keep working, and once latency clears the breaker closes and traffic recovers with "
+        "no money or ledger inconsistencies.",
+        [("Before (bank account)", fmt(before[0], before[3])),
+         ("Slow-service timeouts (504)", f"{len(timeouts)} of {len(slow_batch)} (last {fmt(timeouts[-1][0], timeouts[-1][3]) if timeouts else 'none'})"),
+         ("While open (fast-fail probes)", ", ".join(fmt(s, t) for s, _, _, t in fast)),
+         ("Unrelated flows while open", ", ".join(f"{k} {fmt(v[0], v[3])}" for k, v in unrelated.items())),
+         ("Recovered after unpause", f"{recovered} s" if recovered is not None else "never"),
+         ("After recovery (3 probes)", ", ".join(fmt(s, t) for s, _, _, t in after_calls)),
+         ("Ledger / bank / customer check", f"balanced={assets == liabilities}, bank_eq={ledger_bank == bank_holds}, stuck={stuck}, cash={available}, bank={bank_bal}")],
+        [("healthy before fault", before[0] == 200),
+         ("requests time out at the gateway's 5 s budget", len(timeouts) >= 10 and all(b.get("code") == "UPSTREAM_UNAVAILABLE" and 4.0 <= t < 8.0 for _, b, _, t in timeouts)),
+         ("circuit breaker opens and callers fail fast with 503", all(s == 503 and b.get("code") == "UPSTREAM_UNAVAILABLE" and "retry-after" in h and t < 1.0 for s, b, h, t in fast)),
+         ("unrelated flows keep working", all(r[0] == 200 for r in unrelated.values())),
+         ("breaker closes and traffic recovers after latency clears", recovered is not None and recovered <= 25 and all(s == 200 and t < 2.0 for s, _, _, t in after_calls)),
+         ("no money or ledger inconsistencies afterwards", assets == liabilities and ledger_bank == bank_holds and stuck == 0 and available == "1000.00" and withdrawing == "0.00" and bank_bal == "99000.00")])
+
+
 EXPERIMENTS = {"TRACE-01": trace_01, "CHAOS-01": chaos_01, "CHAOS-02": chaos_02, "CHAOS-03": chaos_03, "CHAOS-04": chaos_04,
-               "CHAOS-05": chaos_05, "CHAOS-06": chaos_06, "CHAOS-07": chaos_07, "SETTLE-01": settle_01, "RECON-01": recon_01, "RECON-02": recon_02,
-               "RECON-03": recon_03, "RECON-04": recon_04}
+               "CHAOS-05": chaos_05, "CHAOS-06": chaos_06, "CHAOS-07": chaos_07, "CHAOS-27": chaos_27, "SETTLE-01": settle_01,
+               "RECON-01": recon_01, "RECON-02": recon_02, "RECON-03": recon_03, "RECON-04": recon_04}
 
 
 def main():

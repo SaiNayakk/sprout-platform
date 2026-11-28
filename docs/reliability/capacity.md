@@ -15,7 +15,7 @@ now and then signs in again. One user makes about 0.42 requests a second.
 | Phone (cell A), alone | **300** | 124 | 143 req/s |
 | Laptop (cell B), alone | **300** | 125 | 259 req/s |
 | **Both at once** | **400** (200 + 200) | 167 | 267 req/s |
-| Promised with one cell lost | ~200 (estimate, not yet measured) | | |
+| Promised with one cell lost | pending (not yet measured; see [One cell lost](#one-cell-lost)) | | |
 
 **400 people using Sprout at the same time, with p95 under a second**, on a phone and a laptop that cost nothing
 to run. Through the public address each request also crosses Cloudflare, which adds 120–170 ms at p50
@@ -123,3 +123,23 @@ The site at the time of these runs, through the public address:
 - Every run's numbers are kept: [`capacity-runs/`](https://github.com/SaiNayakk/sprout-platform/tree/main/docs/reliability/capacity-runs),
   one `result.json` each (per step: load, throughput, latency percentiles, errors by status, and CPU and
   memory per process). The charts are drawn from them by [`capacity/chart.py`](https://github.com/SaiNayakk/sprout-platform/blob/main/capacity/chart.py).
+
+## One cell lost { #one-cell-lost }
+
+The `one_cell_lost` scenario in [`capacity/run.py`](https://github.com/SaiNayakk/sprout-platform/blob/main/capacity/run.py)
+and [`capacity/k6/cap.js`](https://github.com/SaiNayakk/sprout-platform/blob/main/capacity/k6/cap.js) runs the same
+virtual-user mix (`home`, `quotes`, `orders`, `pots`, `plans`, `buy`, `upi`, `signin`), assigning customers across
+both cell pools (`--cells a:35,b:65`) via `X-Sprout-Cell`. When one cell is holding the other's customers, this loads
+both the survivor's own four hosts and its `standby` JVM (`cell-host.jar`) at the same time while sampling CPU and
+memory for both.
+
+```bash
+# Against a surviving laptop cell holding cell A:
+python capacity/run.py one_cell_lost 50,100,150,200,250,300 --target laptop --label "one cell lost: laptop holding cell A"
+
+# Against a surviving phone cell holding cell B:
+python capacity/run.py one_cell_lost 50,100,150,200,250,300 --target phone --label "one cell lost: phone holding cell B"
+
+# Against disposable pre-prod (single cell):
+preprod/run.sh --capacity
+```

@@ -4,6 +4,12 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_capacity:
+        description: "Run the one-cell-lost capacity ladder against pre-prod"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,7 +43,9 @@ jobs:
         run: |
           bash -n preprod/run.sh
           bash -n hosts/install-services.sh
-          python -m py_compile preprod/report.py preprod/chaos.py
+          python -m py_compile preprod/report.py preprod/chaos.py capacity/run.py capacity/sample.py capacity/chart.py capacity/timeline.py
+          python -m unittest discover -s preprod -p 'test_*.py'
+          python -m unittest discover -s capacity -p 'test_*.py'
           python deploy/phone/check-scripts.py
           bash -n deploy/laptop/up.sh
           for f in deploy/cells/*.sh; do bash -n "$f"; done
@@ -67,7 +75,12 @@ jobs:
           java-version: '21'
           cache: maven
       - name: "Pre-prod: create, end-to-end, performance, chaos, destroy"
-        run: preprod/run.sh
+        run: |
+          if [ "${{ inputs.run_capacity }}" = "true" ]; then
+            preprod/run.sh --capacity
+          else
+            preprod/run.sh
+          fi
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4

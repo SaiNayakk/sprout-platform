@@ -74,7 +74,7 @@ python deploy/cells/resilience/run.py [scenario ...]
 Needs both cells up. Each scenario creates customers who keep ordering through the public address, breaks something,
 waits for the system to repair itself, and checks the time to recover, that **every order acknowledged exists exactly
 once**, and that both cells are NORMAL and replicating again. Scenarios: `dead_host`, `kill_cell_a`, `kill_cell_b`,
-`cf_blind`, `mutual_blind`, `blind_no_witness`, `both_offline`, `failed_takeover`, `holder_dies`, `laptop_restart`. Results are kept in
+`cf_blind`, `mutual_blind`, `blind_no_witness`, `both_offline`, `failed_takeover`, `holder_dies`, `replication_off`, `laptop_restart`. Results are kept in
 [`deploy/cells/results/`](https://github.com/SaiNayakk/sprout-platform/tree/main/deploy/cells/results) (a JSON per run and the
 states every few seconds). The rules themselves are tested with `python -m unittest discover -s deploy/cells -p 'test_cw_*.py'`,
 which runs in CI: each test is an incident (a returning cell that unfenced too soon, a cell fenced again by a stale status,

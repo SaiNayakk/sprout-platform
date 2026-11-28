@@ -13,30 +13,47 @@ flowchart LR
   subgraph edge [Edge host JVM]
     gw
     id[Identity]
+    sbx[Sandbox]
   end
   subgraph trading [Trading host JVM]
     md[Market data]
-    oms[Orders, planned]
+    oms[Orders / OMS]
+    plans[Plans]
+    habits[Habits]
+    rewards[Rewards]
   end
   subgraph money [Money host JVM]
     acc[Accounts]
     pay[Payments]
     led[Ledger]
+    settle[Settlement]
+    stmt[Statements]
+    rec[Reconciliation]
+    goals[Goals]
   end
   subgraph street [Street host JVM: the outside world, simulated]
     bank[Sprout Bank]
+    ex[Stock Exchange]
+    cc[Clearing Corp]
+    dep[Depository]
   end
   gw -->|/api/identity| id
+  gw -->|/api/sandbox| sbx
   gw -->|/api/marketdata, incl. live streams| md
-  gw -->|/api/accounts| acc
-  gw -->|/api/payments| pay
+  gw -->|/api/oms| oms
+  gw -->|/api/plans, habits, rewards| trading
+  gw -->|/api/accounts, payments, statements, goals| money
   gw -->|/api/bank| bank
+  oms --> led
+  oms --> ex
   pay --> led
   pay --> acc
   pay <-->|collect, payout / signed callbacks| bank
   acc -->|is this UPI address real?| bank
+  settle --> oms
+  settle --> led
+  settle <-->|obligations, pay-in/out| cc
   md -->|marketdata.tick| nats{{NATS}}
-  nats -.->|planned| oms
 ```
 
 | Service | Owns | Never does |
@@ -120,8 +137,9 @@ Two decisions keep it safe at any load ([ADR-009](decisions.md#adr-009-sse-with-
 - **Open streams are counted.** The gateway caps streams per client and in total, and relays them on
   virtual threads, so a thousand idle streams cost memory, not request threads.
 
-Every tick is also published to NATS as a `marketdata.tick` event for the services that will need
-prices (orders, risk, the ledger). Clients never depend on NATS, so prices keep flowing when it is
+Every tick is also published to NATS as a `marketdata.tick` event on `md.tick.<SYMBOL>` (orders and the
+exchange read prices from market data over HTTP so they keep working when NATS is down; see
+[ADR-014](decisions.md#adr-014-exchange)). Clients never depend on NATS, so prices keep flowing when it is
 down ([CHAOS-02](testing/chaos.md#chaos-02)).
 
 ## Money in and out

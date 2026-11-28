@@ -28,10 +28,10 @@ evidence and destroys it, volumes included.
 | Container | Purpose | Memory limit |
 |---|---|---|
 | `postgres` | Postgres 18, the version the phone runs | 256 MB |
-| `edge` | The edge host jar (gateway, identity), same JVM flags as production | 384 MB |
-| `trading` | The trading host jar (market data), its market running 30 times real speed | 256 MB |
-| `money` | The money host jar (ledger, accounts, payments) | 320 MB |
-| `street` | The street host jar (Sprout Bank; payment requests expire after 30 s here) | 256 MB |
+| `edge` | The edge host jar (gateway, identity, sandbox), same JVM flags as production | 384 MB |
+| `trading` | The trading host jar (market data, orders, plans, habits, rewards), its market running 30 times real speed | 320 MB |
+| `money` | The money host jar (ledger, accounts, payments, settlement, statements, reconciliation, goals) | 320 MB |
+| `street` | The street host jar (Sprout Bank, exchange, depository, clearing; payment requests expire after 30 s here) | 320 MB |
 | `nats` | NATS, for events between services | 64 MB |
 | `lgtm` | Grafana, Prometheus, Loki and Tempo (with `--observability`) | 1.5 GB |
 | `k6` | Load generator for request/response performance tests | n/a |

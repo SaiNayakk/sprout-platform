@@ -89,7 +89,7 @@ Headline numbers copied directly from [Capacity](reliability/capacity.md):
 | Phone (cell A), alone | **300** | 124 | 143 req/s |
 | Laptop (cell B), alone | **300** | 125 | 259 req/s |
 | **Both at once** | **400** (200 + 200) | 167 | 267 req/s |
-| Promised with one cell lost | ~200 (estimate, not yet measured) | | |
+| Promised with one cell lost | pending (not yet measured) | | |
 
 **400 people using Sprout at the same time, with p95 under a second**, on a phone and a laptop that cost nothing to run.
 
@@ -140,9 +140,9 @@ Host memory allocations from [Environments & releases](environments.md):
 
 | Container / Process | Services | Memory limit | Demo profile memory | Peak profile memory |
 |---|---|---|---|---|
-| `trading` | Market data, orders, plans, habits, rewards | 320 MB (256 MB in pre-prod) | 212 MB | 247 MB |
+| `trading` | Market data, orders, plans, habits, rewards | 320 MB | 212 MB | 247 MB |
 | `money` | Ledger, accounts, payments, settlement, statements, recon, goals | 320 MB | 200 MB | 234 MB |
-| `street` | Sprout Bank, stock exchange, clearing, depository | 320 MB (256 MB in pre-prod) | 181 MB | 200 MB |
+| `street` | Sprout Bank, stock exchange, clearing, depository | 320 MB | 181 MB | 200 MB |
 | `edge` | Gateway, identity, demo sandbox | 384 MB | 181 MB | 200 MB |
 | `postgres` | Postgres 18 | 256 MB | 116 MB | 195 MB |
 | `nats` | Event bus | 64 MB | not measured | not measured |

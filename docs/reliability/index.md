@@ -21,7 +21,7 @@ second region.
 | Failure | What happens | Proven by |
 |---|---|---|
 | Database unreachable | `503` with `Retry-After` in about 2 s; recovers by itself | [CHAOS-01](../testing/chaos.md#chaos-01) |
-| A service is slow | Gateway timeout of 5 s; circuit breaker opens after repeated failures so clients fail fast | Gateway tests; CHAOS-05 planned |
+| A service is slow | Gateway timeout of 5 s; circuit breaker opens after repeated failures so clients fail fast | Gateway tests; [CHAOS-27](../testing/chaos.md#chaos-27) |
 | The trading host dies | Sign-in unaffected (separate JVM); market data `503` fast; open streams end so clients reconnect | [CHAOS-03](../testing/chaos.md#chaos-03) |
 | NATS is down | Prices keep streaming; events are dropped and counted, not queued; reconnects by itself | [CHAOS-02](../testing/chaos.md#chaos-02) |
 | The bank is unreachable | Withdrawals are held and finished by the reconciler; nothing lost or paid twice | [CHAOS-04](../testing/chaos.md#chaos-04) |

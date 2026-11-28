@@ -5,7 +5,8 @@ talks to a running environment **only through the gateway**, exactly as a client
 the released services together, not any one service's code.
 
 Each case has a stable id. Ids are grouped: `0x` happy journeys, `1x` input validation, `2x` sign-in
-protection, `3x` attacks and the edge, `4x` market data, `5x` money.
+protection, `3x` attacks and the edge, `4x` market data, `5x` money, `6x` trading, `7x` records,
+`8x` habits, `9x` goals and rewards, `10x` the public sandbox.
 
 ```bash
 mvn -f e2e/pom.xml test -Dsprout.baseUrl=http://localhost:8100

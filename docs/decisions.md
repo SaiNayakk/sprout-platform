@@ -109,7 +109,7 @@ Not needed yet; reconnecting with a new symbol list is cheap.
 
 ## ADR-010: A separate trading host { #adr-010-trading-host }
 
-**Decision.** Market data runs in its own JVM, the trading host, which orders and risk will join,
+**Decision.** Market data runs in its own JVM, the trading host, which orders (with risk), plans, habits and rewards now share,
 rather than inside the edge host.
 
 **Why.** A host is a blast radius. If market data ran next to identity, a stuck market clock, a flood
@@ -140,8 +140,8 @@ uses JitPack any more.
 
 ## ADR-012: The money host, and the bank in the street host { #adr-012-money-host }
 
-**Decision.** The ledger, accounts and payments run together in a money host; Sprout Bank runs alone in a
-street host, where the other outside parties (exchange, clearing, depository) will join it.
+**Decision.** The ledger, accounts and payments (alongside settlement, statements, reconciliation and goals) run together
+in a money host; Sprout Bank runs in a street host alongside the other outside parties (exchange, clearing, depository).
 
 **Why.** A payment needs all three money services: if any is down, money can't move either way, so
 separating them would buy no availability and cost memory. The bank is a different organisation in real
@@ -269,7 +269,7 @@ sampling (cost) or carry baggage into every service. Each service keeps its own 
 polyrepo exists to avoid.
 
 **Lost.** A browser or partner can't continue its own trace into Sprout. The same few lines exist in
-ten repositories.
+thirteen repositories.
 
 ## ADR-021: Round-ups through a UPI AutoPay mandate and shared spends, read as a feed { #adr-021-round-ups }
 

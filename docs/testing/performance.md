@@ -158,7 +158,7 @@ Java's native memory tracking under the same load (committed memory when the tes
 
 Nothing grows with time or leaks: most of the headroom is heap the JVM keeps after a burst, by
 design. So nothing changes now. When orders and risk join this host (Phase 3), its budget goes to
-320 MB with a 160 MB heap; the phone has room for that.
+320 MB with a 160 MB heap (which is now its limit); the phone has room for that.
 
 ## PERF-04: orders under load { #perf-04 }
 

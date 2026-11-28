@@ -12,8 +12,8 @@ import time
 
 INTERVAL = float(os.environ.get('INTERVAL', '2'))
 GROUPS = [('edge', 'edge-host.jar'), ('trading', 'trading-host.jar'), ('money', 'money-host.jar'),
-          ('street', 'street-host.jar'), ('postgres', 'postgres'), ('nats', 'nats-server'), ('nginx', 'nginx'),
-          ('sshd', 'sshd'), ('cloudflared', 'cloudflared')]
+          ('street', 'street-host.jar'), ('standby', 'cell-host.jar'), ('postgres', 'postgres'),
+          ('nats', 'nats-server'), ('nginx', 'nginx'), ('sshd', 'sshd'), ('cloudflared', 'cloudflared')]
 TICK = os.sysconf('SC_CLK_TCK')
 PAGE_KB = os.sysconf('SC_PAGE_SIZE') // 1024
 
