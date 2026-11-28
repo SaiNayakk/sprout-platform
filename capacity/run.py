@@ -1,6 +1,7 @@
 """Runs one capacity test against the phone and keeps everything it measured.
 
     python capacity/run.py users 50,100,200,400,800          (concurrent customers doing everything customers do)
+    python capacity/run.py one_cell_lost 50,100,200,300     (concurrent customers split across both cell pools on one cell)
     python capacity/run.py browse 10,20,40,80,120,160,200    (screens a second)
     python capacity/run.py signin 1,2,4,6,8,10,12,15         (sign-ins a second)
     python capacity/run.py demo 1,2,4                        (demo accounts started a second)
@@ -18,6 +19,7 @@ What it does:
 
 --target laptop measures the laptop's cell instead: k6 joins the cell's Docker network (held to 2 CPUs, so the
 client's own cost is bounded and known) and docker stats is sampled in place of the phone's /proc.
+--target preprod measures the pre-prod Docker compose environment on sprout-preprod_default.
 
 Settings come from the environment: PHONE (default u0_a1@192.168.0.6), PHONE_KEY (~/.ssh/backseat_phone).
 """
@@ -42,7 +44,7 @@ TUNNEL_PORT = 18180
 LAN_PORT = 8181
 CODES = ('0', '200', '201', '400', '401', '404', '409', '422', '429', '500', '502', '503', '504')
 ACTIONS = ('home', 'quotes', 'orders', 'pots', 'plans', 'buy', 'upi', 'signin')
-PROCESSES = ('edge', 'trading', 'money', 'street', 'postgres', 'nats', 'nginx', 'sshd', 'cloudflared')
+PROCESSES = ('edge', 'trading', 'money', 'street', 'standby', 'postgres', 'nats', 'nginx', 'sshd', 'cloudflared')
 
 
 def wait_port(host, port, seconds=30):
@@ -65,8 +67,11 @@ def lan(on):
 
 
 LAPTOP_NETWORK = 'sprout-laptop_default'
-LAPTOP_CONTAINERS = {'edge': 'edge', 'trading': 'trading', 'money': 'money', 'street': 'street', 'postgres': 'postgres',
-                     'nats': 'nats', 'nginx': 'web', 'cloudflared': 'cloudflared'}
+LAPTOP_CONTAINERS = {'edge': 'edge', 'trading': 'trading', 'money': 'money', 'street': 'street', 'standby': 'standby',
+                     'postgres': 'postgres', 'nats': 'nats', 'nginx': 'web', 'cloudflared': 'cloudflared'}
+PREPROD_NETWORK = 'sprout-preprod_default'
+PREPROD_CONTAINERS = {'edge': 'edge', 'trading': 'trading', 'money': 'money', 'street': 'street',
+                      'postgres': 'postgres', 'nats': 'nats'}
 
 
 def mb(text):
@@ -74,8 +79,9 @@ def mb(text):
     return n * {'GiB': 1024, 'MiB': 1, 'KiB': 1 / 1024, 'B': 1 / 1048576}.get(unit, 1)
 
 
-def laptop_sampler(path, stop):
+def docker_sampler(path, stop, prefix='sprout-laptop-', containers=None):
     """docker stats every ~2 s, as the same CSV columns the phone's sampler writes."""
+    containers = containers or LAPTOP_CONTAINERS
     total = int(subprocess.run(['docker', 'info', '--format', '{{.MemTotal}}'], capture_output=True, text=True).stdout) / 1048576
     with open(path, 'w', newline='') as f:
         w = csv.writer(f)
@@ -88,7 +94,7 @@ def laptop_sampler(path, stop):
                 name, cpu, mem = line.split(';')
                 seen[name] = (float(cpu.rstrip('%') or 0), mb(mem.split('/')[0].strip()))
             used = sum(m for _, m in seen.values())
-            row = {p: seen.get(f'sprout-laptop-{c}-1', (0, 0)) for p, c in LAPTOP_CONTAINERS.items()}
+            row = {p: seen.get(f'{prefix}{c}-1', (0, 0)) for p, c in containers.items()}
             w.writerow([int(time.time()), int(total - used), '']
                        + [round(row[p][0]) if p in row else 0 for p in PROCESSES]
                        + [round(row[p][1]) if p in row else 0 for p in PROCESSES])
@@ -98,12 +104,14 @@ def laptop_sampler(path, stop):
 def k6_steps(a, steps, out, base_url):
     """One k6 run with a scenario per step; returns per-step results and when each step ran."""
     started = time.time()
-    where = (['--network', LAPTOP_NETWORK, '--cpus', '2'] if a.target == 'laptop'
+    network = {'laptop': LAPTOP_NETWORK, 'preprod': PREPROD_NETWORK}.get(a.target)
+    where = (['--network', network, '--cpus', '2'] if network
              else ['--add-host=host.docker.internal:host-gateway'])
     k6 = subprocess.run(['docker', 'run', '--rm'] + where + [
                          '-v', f'{HERE / "k6"}:/scripts:ro', '-v', f'{out / "out"}:/out',
                          '-e', f'TEST={a.test}', '-e', f'STEPS={a.steps}', '-e', f'STEP_SECONDS={a.step_seconds}',
-                         '-e', f'USERS={a.users}', '-e', f'BASE_URL={base_url}', '-e', 'OUT=/out/summary.json',
+                         '-e', f'USERS={a.users}', '-e', f'CELL_WEIGHTS={a.cells}', '-e', f'BASE_URL={base_url}',
+                         '-e', 'OUT=/out/summary.json',
                          'grafana/k6:2.3.0', 'run', '--quiet', '/scripts/cap.js'],
                         env=dict(os.environ, MSYS_NO_PATHCONV='1'))
     summary = json.loads((out / 'out' / 'summary.json').read_text(encoding='utf-8'))
@@ -167,17 +175,19 @@ def phone_during(rows, lo, hi):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('test', choices=['users', 'browse', 'signin', 'demo', 'streams', 'orders'])
+    ap.add_argument('test', choices=['users', 'one_cell_lost', 'browse', 'signin', 'demo', 'streams', 'orders'])
     ap.add_argument('steps')
     ap.add_argument('--step-seconds', type=int, default=60)
     ap.add_argument('--users', type=int, default=30, help='customers created for the test (k6 tests)')
+    ap.add_argument('--cells', default='a:35,b:65', help='cell weights for one_cell_lost (default a:35,b:65)')
     ap.add_argument('--via', choices=['lan', 'tunnel'], default='lan')
     ap.add_argument('--label', default='', help='a note kept with the result, e.g. what was changed')
-    ap.add_argument('--target', choices=['phone', 'laptop'], default='phone')
+    ap.add_argument('--target', choices=['phone', 'laptop', 'preprod'], default='phone')
     a = ap.parse_args()
     steps = [int(s) for s in a.steps.split(',')]
 
-    out = HERE / 'results' / f'{datetime.now():%Y%m%d-%H%M}-{a.test}{"-laptop" if a.target == "laptop" else ""}'
+    suffix = f'-{a.target}' if a.target != 'phone' else ''
+    out = HERE / 'results' / f'{datetime.now():%Y%m%d-%H%M}-{a.test}{suffix}'
     (out / 'out').mkdir(parents=True, exist_ok=True)
     tunnel = sampler = None
     stop = threading.Event()
@@ -186,7 +196,12 @@ def main():
             k6_url = java_url = 'http://web'
             if a.test in ('streams', 'orders'):
                 java_url = 'http://localhost:18080'
-            sampler = threading.Thread(target=laptop_sampler, args=(out / 'samples.csv', stop), daemon=True)
+            sampler = threading.Thread(target=docker_sampler, args=(out / 'samples.csv', stop, 'sprout-laptop-', LAPTOP_CONTAINERS), daemon=True)
+            sampler.start()
+        elif a.target == 'preprod':
+            k6_url = 'http://edge:8100'
+            java_url = 'http://localhost:8100'
+            sampler = threading.Thread(target=docker_sampler, args=(out / 'samples.csv', stop, 'sprout-preprod-', PREPROD_CONTAINERS), daemon=True)
             sampler.start()
         elif a.via == 'lan':
             lan(True)
@@ -223,6 +238,8 @@ def main():
         s.update(phone_during(rows, lo, hi))
     result = {'test': a.test, 'target': a.target, 'via': a.via, 'label': a.label, 'step_seconds': a.step_seconds,
               'client_exit': code, 'started': datetime.fromtimestamp(windows[0][0]).isoformat(timespec='seconds'), 'steps': per_step}
+    if a.test == 'one_cell_lost':
+        result['cells'] = a.cells
     (out / 'result.json').write_text(json.dumps(result, indent=1), encoding='utf-8')
     print(f'results in {out}')
 

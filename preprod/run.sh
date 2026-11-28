@@ -5,17 +5,19 @@
 #   preprod/run.sh                 everything (as the release gate does)
 #   preprod/run.sh --observability also start Grafana/Prometheus/Loki/Tempo and capture the dashboard
 #   preprod/run.sh --keep          leave the environment running afterwards, to explore
+#   preprod/run.sh --capacity      also run the single-cell capacity ladder against pre-prod
 #
 # Exit code is non-zero if any stage fails. The environment is destroyed even then.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 COMPOSE=(docker compose -f "$ROOT/preprod/docker-compose.yml")
-OBS=false; KEEP=false
+OBS=false; KEEP=false; CAPACITY=false
 for a in "$@"; do
   case "$a" in
     --observability) OBS=true ;;
     --keep) KEEP=true ;;
+    --capacity) CAPACITY=true ;;
     *) echo "unknown option $a"; exit 2 ;;
   esac
 done
@@ -117,5 +119,14 @@ if [ "$OBS" = true ]; then
 fi
 python "$ROOT/preprod/report.py" "$OUT" "$RUN_DIR" "$RUN_ID" "$ROOT/hosts"
 echo "Evidence: $RUN_DIR"
+
+if [ "$CAPACITY" = true ]; then
+  log "Capacity (one cell serving)"
+  if python "$ROOT/capacity/run.py" one_cell_lost "${CAPACITY_STEPS:-50,100,150,200}" --target preprod --step-seconds "${CAPACITY_STEP_SECONDS:-30}" --label "preprod single cell"; then
+    stage capacity pass
+  else
+    stage capacity fail
+  fi
+fi
 
 exit $status
