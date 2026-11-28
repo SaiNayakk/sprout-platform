@@ -84,7 +84,7 @@ In the first trial run: 168 ticks streamed during the outage, quotes answered in
 | **Method** | Open a stream, kill the host, then: time how long the stream takes to end, sign in, read the account, ask for a quote and a new stream, restart the host and poll quotes until they work. |
 
 This is the reason the trading services run in their own host rather than inside the edge host
-([ADR-010](../decisions.md#adr-010-trading-host)): a fault in market data, or later in orders, must
+([ADR-010](../decisions.md#adr-010-trading-host)): a fault in market data or orders must
 never stop people signing in.
 
 ### What happened
@@ -161,6 +161,15 @@ its 30 s from a timestamp that asking the exchange kept moving; see
 
 Unlike CHAOS-06 (exchange down, so an order's fate is unknown and it is left `PENDING`), here nothing has
 happened yet when the order service finds the books unreachable, so refusing is safe and honest.
+
+## CHAOS-27: a service is slow { #chaos-27 }
+
+| | |
+|---|---|
+| **Steady state** | A funded customer can read their Sprout Bank account through the gateway (`200`). |
+| **Fault** | Pause the street host (`docker compose pause street`) so connections succeed at the kernel level, then requests stall beyond the gateway's 5 s budget. |
+| **Hypothesis** | Requests time out at the gateway (`504 UPSTREAM_UNAVAILABLE` at ~5 s). After repeated timeouts, the route's circuit breaker opens so callers fail fast (`503 UPSTREAM_UNAVAILABLE` with `Retry-After`, in under 1 s) while unrelated routes (`identity`, `marketdata`, `accounts`, `oms`) keep answering `200`. Once latency clears, the breaker closes and traffic recovers, with the ledger balanced and matching Sprout Bank. |
+| **Method** | [`preprod/chaos.py`](https://github.com/SaiNayakk/sprout-platform/blob/main/preprod/chaos.py): probe, pause `street`, send 12 concurrent bank reads to trip the breaker, probe fast-fail `503`s and unrelated routes, unpause `street`, poll until recovered and 3 consecutive calls succeed, then verify ledger and bank invariants. |
 
 ## CHAOS-12: a whole cell is lost mid-load { #chaos-12 }
 
@@ -362,6 +371,7 @@ cells to repair themselves, and passes only if every acknowledged order exists o
 | `failed_takeover` | a takeover cannot start its standby (the laptop also cannot reach the witness, which then does not forbid it) | rolled back; the replication it paused is on again |
 | `replication_off` | replication switched off silently | switched on again within 90 s; the copy has every order |
 | `holder_dies` | the cell holding the other's customers dies too | the cell it held resumes within 10 minutes; nothing lost |
+| `laptop_restart` | every container of the laptop cell restarts at once | not taken for a crash loop; no overlap beyond failback; both NORMAL again without hands |
 
 ## Planned
 
