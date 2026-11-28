@@ -167,13 +167,15 @@ body.walkthrough-active .walkthrough-step-0-title {
 .walkthrough-dots {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 0;
   flex-wrap: wrap;
 }
 
 .walkthrough-dot {
-  width: 28px;
-  height: 28px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   margin: 0;
   border: none;
@@ -188,7 +190,7 @@ body.walkthrough-active .walkthrough-step-0-title {
 
 .walkthrough-dot:focus-visible {
   outline: 2px solid var(--wt-accent);
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
 .walkthrough-dot::after {
@@ -332,11 +334,6 @@ body.walkthrough-active .walkthrough-step-0-title {
     gap: 0.5rem;
     padding-bottom: 0.85rem;
     margin-bottom: 1rem;
-  }
-
-  .walkthrough-dot {
-    width: 24px;
-    height: 24px;
   }
 
   .walkthrough-dot::after {

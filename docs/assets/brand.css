@@ -30,6 +30,10 @@
 .md-typeset .pass { color: #157a45; font-weight: 600; }
 .md-typeset .fail { color: #b4430b; font-weight: 600; }
 
+.md-typeset table:not([class]) {
+  font-variant-numeric: tabular-nums;
+}
+
 .md-typeset table:not([class]) th { background: color-mix(in srgb, var(--md-primary-fg-color) 10%, transparent); }
 
 [data-md-color-scheme="slate"] .md-typeset h1 { color: #f4f1e8; }
