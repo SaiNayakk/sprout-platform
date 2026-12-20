@@ -16,10 +16,14 @@ cell's published status; with the laptop unreachable at that moment, the phone w
 database, and `cellwatch` in `FENCED` state would also have unfenced after 210 s without a fresh peer status.
 
 **What changed.** `deploy/phone/start.sh` and `deploy/laptop/up.sh` now check the age of the saved cell state before
-starting any piece: if it is older than `SPROUT_STALE_STATE_SECONDS` (default 10 minutes), they create the gateway fence
-file and write `routes.conf` to forward every cell's customers to the peer. `cellwatch` enters `FENCED` with
+starting any piece: if it is older than `SPROUT_STALE_STATE_SECONDS` (default 10 minutes) and says `NORMAL`, they create the
+gateway fence file and write `routes.conf` to forward every cell's customers to the peer. A cell whose saved state is
+`HOLDING` is not fenced: it has the only current copy, and fencing it would refuse every write until the other cell came back. `cellwatch` enters `FENCED` with
 `startup_fenced` on startup when the fence file exists or the saved state is stale, keeps forwarding to the peer, and
 does not unfence until a fresh peer status confirms the other cell is neither holding nor taking it over.
+
+Docker Desktop itself took three restarts to come back: a leftover `docker-mcp.exe` and an old `Docker Desktop.exe` held it at a
+"lingering processes" dialog until every Docker process was stopped and WSL shut down.
 
 ## 2026-10-28 21:08 UTC: both cells served Region B's customers for 100 s after Docker came back
 
