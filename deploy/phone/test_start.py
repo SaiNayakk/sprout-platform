@@ -89,6 +89,18 @@ class StartPreFenceTests(unittest.TestCase):
         self.assertTrue((self.journal / 'fenced').exists())
         self.assertIn('a peer;', (self.cells / 'routes.conf').read_text(encoding='utf-8'))
 
+    def test_stale_holding_state_does_not_fence(self):
+        # 2026-12-18: the laptop held both cells, the phone was away, and the laptop was down for 2 h. Fencing the holder on
+        # its return would have refused every write until the phone came back.
+        state = self.cells / 'state.json'
+        state.write_text('{"state":"HOLDING"}', encoding='utf-8')
+        old = time.time() - 7200
+        os.utime(state, (old, old))
+        r = self.run_check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.journal / 'fenced').exists())
+        self.assertFalse((self.cells / 'routes.conf').exists())
+
     def test_threshold_is_env_overridable_and_zero_disables(self):
         status = self.cells / 'status.json'
         status.write_text('{"state":"NORMAL"}', encoding='utf-8')

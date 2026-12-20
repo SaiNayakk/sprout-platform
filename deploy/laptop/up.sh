@@ -65,6 +65,14 @@ if not mtimes:
 age = int(time.time() - max(mtimes))
 if age <= limit:
     sys.exit(0)
+# only a cell that thinks it is NORMAL can have been replaced while away; one HOLDING the other is the copy everyone needs
+try:
+    import json
+    saved = json.load(open(state_f, encoding="utf-8")).get("state", "NORMAL")
+except (OSError, ValueError):
+    saved = "NORMAL"
+if saved != "NORMAL":
+    sys.exit(0)
 open(fence_f, "a").close()
 tmp = f"{routes_f}.{os.getpid()}.tmp"
 with open(tmp, "w", encoding="utf-8", newline="\n") as f:
