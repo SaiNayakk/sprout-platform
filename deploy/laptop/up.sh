@@ -53,6 +53,29 @@ if [ ! -f data/cells/routes.conf ]; then
   printf 'map $http_x_sprout_cell $sprout_route {\n    default local;\n    b local;\n    a peer;\n}\n' > data/cells/routes.conf
   echo '{"cells":[{"id":"a","weight":35},{"id":"b","weight":65}]}' > data/cells/cells.json
 fi
+# ADR-027: if this cell was away long enough for the other cell to take over, do not serve or take writes until cellwatch checks
+STALE_STATE="${SPROUT_STALE_STATE_SECONDS:-600}"
+if [ "${STALE_STATE:-0}" -gt 0 ] 2>/dev/null; then
+  stale_age=$(python - "$STALE_STATE" data/cells/status.json data/cells/state.json data/journal/fenced data/cells/routes.conf <<'PY'
+import os, sys, time
+limit, status_f, state_f, fence_f, routes_f = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+mtimes = [os.path.getmtime(p) for p in (status_f, state_f) if os.path.exists(p)]
+if not mtimes:
+    sys.exit(0)
+age = int(time.time() - max(mtimes))
+if age <= limit:
+    sys.exit(0)
+open(fence_f, "a").close()
+tmp = f"{routes_f}.{os.getpid()}.tmp"
+with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+    f.write("# Written by up.sh: saved cell state is stale; forwarding until cellwatch checks with the peer.\n"
+            "map $http_x_sprout_cell $sprout_route {\n    default peer;\n    a peer;\n    b peer;\n}\n")
+os.replace(tmp, routes_f)
+print(age)
+PY
+  )
+  [ -n "$stale_age" ] && echo "> saved cell state is ${stale_age}s old (>${STALE_STATE}s): starting fenced and forwarding to peer until cellwatch checks"
+fi
 [ -f data/cell-a/cell-a.env ] || : > data/cell-a/cell-a.env
 if [ ! -f data/keys/signing.pem ]; then
   java "$ROOT/deploy/phone/KeyGen.java" data/keys/signing.pem

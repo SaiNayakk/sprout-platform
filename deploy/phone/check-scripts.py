@@ -3,10 +3,12 @@
 import re
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 
+HERE = Path(__file__).parent
 failed = False
-for script in sorted(Path(__file__).parent.rglob("*.sh")):
+for script in sorted(HERE.rglob("*.sh")):
     text = script.read_text(encoding="utf-8")
     if subprocess.run(["sh", "-n", str(script)]).returncode != 0:
         failed = True
@@ -16,5 +18,8 @@ for script in sorted(Path(__file__).parent.rglob("*.sh")):
         except SyntaxError as e:
             print(f"{script.name}: python block {n}: {e}")
             failed = True
-    print(f"checked {script.relative_to(Path(__file__).parent)}")
+    print(f"checked {script.relative_to(HERE)}")
+suite = unittest.defaultTestLoader.discover(str(HERE), pattern="test_*.py")
+if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
+    failed = True
 sys.exit(1 if failed else 0)

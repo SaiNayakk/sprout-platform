@@ -26,7 +26,7 @@ import cw_ops
 import cw_witness
 from cw_env import (CELL, CHECK_SECONDS, ENV, LAN_PORT, LOCK, PEER, PEER_SERVES, S, answers, get_json, host_checks, iso, lan_peer_url,
                     load_state, log, notify, now, probe, save_state, set_state, sh, write_atomic)
-from cw_logic import Cfg, Obs, PeerView, decide, flapping
+from cw_logic import Cfg, Obs, PeerView, decide, flapping, peer_holds_me
 
 CFG = Cfg(cell=CELL, peer=PEER, preferred=ENV.get('PREFERRED_SURVIVOR', 'b'),
           fence_after=int(ENV.get('FENCE_AFTER', '60')), takeover_after=int(ENV.get('TAKEOVER_AFTER', '120')),
@@ -35,6 +35,7 @@ CFG = Cfg(cell=CELL, peer=PEER, preferred=ENV.get('PREFERRED_SURVIVOR', 'b'),
           declared_takeover_after=int(ENV.get('DECLARED_TAKEOVER_AFTER', '30')),
           failback_stable_after=int(ENV.get('FAILBACK_STABLE_AFTER', '180')))
 STALE = 90                          # a status older than this is not believed
+STALE_STATE_SECONDS = int(ENV.get('SPROUT_STALE_STATE_SECONDS') or ENV.get('STALE_STATE_SECONDS') or '600')
 HEALTH = {'local': True, 'hosts': {}}      # written by the heartbeat
 T = {}                              # trackers: since when something has been true
 WORKER = {'thread': None, 'name': None}
@@ -47,7 +48,7 @@ def routes_for(state):
     r = {'default': 'local', CELL: 'local', PEER: 'peer'}
     if state == 'HOLDING':
         r[PEER] = 'standby'
-    elif state in ('TAKEN_OVER', 'FAILING_BACK'):
+    elif state in ('TAKEN_OVER', 'FAILING_BACK') or (state == 'FENCED' and S.get('startup_fenced')):
         r = {'default': 'peer', CELL: 'peer', PEER: 'peer'}        # everything here is fenced: the other cell serves it all
     return r
 
@@ -56,7 +57,7 @@ def weights_for(state):
     w = dict(kv.split('=') for kv in ENV.get('WEIGHTS', f'{CELL}=50,{PEER}=50').split(','))
     if state == 'HOLDING':
         w = {CELL: '100', PEER: '0'}
-    elif state in ('TAKEN_OVER', 'FAILING_BACK'):
+    elif state in ('TAKEN_OVER', 'FAILING_BACK') or (state == 'FENCED' and S.get('startup_fenced')):
         w = {CELL: '0', PEER: '100'}
     return w
 
@@ -341,6 +342,7 @@ def observe(t):
         retry_wait=t < S.get('retry_after', 0),
         normal_at=S.get('normal_at', 0), gave_back_recently=t - S.get('fb_done_at', 0) < 180,
         holding_since=S.get('holding_since', 0) if S.get('state') == 'HOLDING' else S.get('takeover_started', 0),
+        startup_fenced=bool(S.get('startup_fenced') and S.get('peer_seen')),
     )
     since_of('peer_ok', peer_ok_any, t)
     since_of('peer_reach', cf.fresh or lan.fresh, t)    # for the other cell's decision to unfence: it sees this cell
@@ -355,19 +357,22 @@ def act(d, o):
         notify(f'fenced: {d.reason}', 'this cell takes no customer writes', 5 if d.declared_down else 4, 'no_entry', key='fenced')
     elif d.action == 'UNFENCE':
         fence(False)
-        set_state('NORMAL', declared_down=None)
+        set_state('NORMAL', declared_down=None, startup_fenced=False)
+        publish_routes('NORMAL')
         notify('unfenced', d.reason, 3, 'white_check_mark', key='unfenced')
     elif d.action == 'TAKEN_OVER':
         fence(True)
-        set_state('TAKEN_OVER', declared_down=None, taken_over_at=now())
+        set_state('TAKEN_OVER', declared_down=None, startup_fenced=False, taken_over_at=now())
         publish_routes('TAKEN_OVER')
         notify(f'cell {PEER.upper()} holds this cell', 'fenced; it will be given back automatically', 4, 'warning', key='taken-over')
     elif d.action == 'RESUME':
         fence(False)
-        set_state('NORMAL', declared_down=None)
+        set_state('NORMAL', declared_down=None, startup_fenced=False)
         publish_routes('NORMAL')
         notify(f'cell {CELL.upper()} is serving again', d.reason, 3, 'white_check_mark', key='resumed')
     elif d.action == 'RESUME_STALE':
+        with LOCK:
+            S['startup_fenced'] = False
         cw_ops.resume_stale(publish_routes, fence)
     elif d.action == 'TAKEOVER':
         # no copy, no takeover: asked first, the witness was granted and given back every two minutes (2026-10-21)
@@ -498,8 +503,38 @@ def resources():
             pass
 
 
+def saved_state_age():
+    mtimes = []
+    for p in (ENV['STATUS_FILE'], ENV['STATE_FILE']):
+        try:
+            mtimes.append(os.path.getmtime(p))
+        except OSError:
+            pass
+    return (now() - max(mtimes)) if mtimes else None
+
+
+def startup_fence_check():
+    """If this cell starts with a fence file or stale saved state, stay fenced and forwarding until the peer confirms."""
+    age = saved_state_age()
+    stale = age is not None and STALE_STATE_SECONDS > 0 and age > STALE_STATE_SECONDS
+    fenced_on_disk = os.path.exists(ENV['FENCE_FILE'])
+    st = S.get('state', 'NORMAL')
+    if st == 'NORMAL' and (fenced_on_disk or stale):
+        why = f'saved state is {int(age)}s old (>{STALE_STATE_SECONDS}s)' if stale else 'fence file already exists'
+        log(f'starting fenced until cell {PEER} confirms ({why})')
+        fence(True)
+        set_state('FENCED', declared_down=None, startup_fenced=True)
+    elif st in ('FENCED', 'TAKEN_OVER') and stale:
+        log(f'starting with stale saved state ({int(age)}s old > {STALE_STATE_SECONDS}s): waiting for cell {PEER}')
+        fence(True)
+        with LOCK:
+            S['startup_fenced'] = True
+            save_state()
+
+
 def main():
     load_state()
+    startup_fence_check()
     publish_routes(S['state'])
     HEALTH['local'] = answers(ENV['LOCAL_CHECK'])
     cw_ops.setup_wal_cap()
@@ -523,6 +558,12 @@ def main():
             o = observe(t)
             cw_ops.RT['peer_ok'] = bool(o.cf.fresh and o.cf.healthy)
             state = S['state']
+            if S.get('startup_fenced') and state == 'TAKEN_OVER' and (o.cf.fresh or o.lan.fresh):
+                with LOCK:
+                    S['startup_fenced'] = False
+            if state == 'HOLDING' and os.path.exists(ENV['FENCE_FILE']) and (o.cf.fresh or o.lan.fresh):
+                if not peer_holds_me(o, CFG) and not any(v.fresh and v.state == 'TAKING_OVER' for v in (o.cf, o.lan)):
+                    fence(False)
             if state == 'TAKING_OVER' and not cw_ops.RT.get('standby_up') and T.get('peer_ok') and t - T['peer_ok'] >= 60:
                 log('the other cell has been healthy for a minute: stopping the takeover')
                 cw_ops.ABORT.set()

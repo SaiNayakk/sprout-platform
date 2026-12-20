@@ -420,7 +420,10 @@ How, in order:
    - **A cell that comes back finds out it was replaced.** In any state, a status of the other cell published after this
      cell last became NORMAL that says it holds this cell's customers makes this cell fence itself and become
      TAKEN_OVER. A fenced cell unfences after 30 s of health when the other cell reports it sees it healthy and is not
-     taking it over, otherwise after 210 s (the other cell's 120 s plus the time to promote).
+     taking it over, otherwise after 210 s (the other cell's 120 s plus the time to promote). If a cell starts after
+     being away for more than 10 minutes (its saved state is older than `SPROUT_STALE_STATE_SECONDS`, default 600 s),
+     it starts fenced and forwarding every cell's customers to the peer before its tunnel connector comes up, and
+     stays fenced until a fresh peer status confirms it is not held ([incident](incidents.md)).
    - **If both cells took each other over** (neither could see the other at all), the preferred survivor (the laptop)
      keeps what it took and the other gives way and rebuilds its copy.
 6. **Failback is automatic.** A TAKEN_OVER cell that has been healthy for three minutes, while the holder is healthy and

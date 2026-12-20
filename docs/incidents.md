@@ -3,6 +3,24 @@
 Blameless write-ups: what happened, why, and what changed so it can't happen the same way again.
 These come from the infrastructure Sprout will share with the other apps on the phone.
 
+## 2026-12-18: laptop Docker engine wedged under memory pressure; returning phone could have served stale data
+
+**Impact.** During a capacity run on the laptop (cell B), the Docker engine wedged under memory pressure (~0.5 GB RAM
+free) while the phone (cell A) had already been off for 19 days, leaving both regions down for about 2 h. The phone was
+briefly started to restore service and stopped again before it served any customer traffic because its saved status
+(`~/sprout/cells/status.json`) was 19 days old and still said `NORMAL`.
+
+**Cause.** `deploy/phone/start.sh` starts `front` (the Cloudflare connector) before `cellwatch`, with no gateway fence
+file and `routes.conf` still routing cell A locally. A returning cell only learns it was replaced by reading the other
+cell's published status; with the laptop unreachable at that moment, the phone would have accepted writes on a 19-day-old
+database, and `cellwatch` in `FENCED` state would also have unfenced after 210 s without a fresh peer status.
+
+**What changed.** `deploy/phone/start.sh` and `deploy/laptop/up.sh` now check the age of the saved cell state before
+starting any piece: if it is older than `SPROUT_STALE_STATE_SECONDS` (default 10 minutes), they create the gateway fence
+file and write `routes.conf` to forward every cell's customers to the peer. `cellwatch` enters `FENCED` with
+`startup_fenced` on startup when the fence file exists or the saved state is stale, keeps forwarding to the peer, and
+does not unfence until a fresh peer status confirms the other cell is neither holding nor taking it over.
+
 ## 2026-10-28 21:08 UTC: both cells served Region B's customers for 100 s after Docker came back
 
 **Impact.** Docker Desktop had been closed on purpose and the phone was serving Region B. When Docker started again, the

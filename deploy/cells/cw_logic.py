@@ -91,6 +91,7 @@ class Obs:
     normal_at: float = 0          # when this cell last became NORMAL
     gave_back_recently: bool = False   # it has just taken its customers back from the other cell
     holding_since: float = 0      # when this cell started taking the other cell over
+    startup_fenced: bool = False  # started fenced from stale state: stay fenced until a fresh peer status confirms it is not held
 
 
 # the other cell's clock may be ahead of this one's (the phone's runs about 9 s ahead of the laptop's), and its status is published every
@@ -167,7 +168,7 @@ def fence_reason(o: Obs, c: Cfg) -> Optional[tuple]:
 def may_unfence(o: Obs, c: Cfg) -> Optional[str]:
     if peer_taking_me(o):
         return None     # 2026-10-28: unfenced while the other cell took it over, and both served its customers for 100 s
-    if o.good_for >= c.unfence_after:
+    if o.good_for >= c.unfence_after and not o.startup_fenced:
         return f'healthy for {c.unfence_after} s'
     if o.good_for >= c.unfence_fast_after:
         for v in (o.cf, o.lan):
@@ -237,7 +238,7 @@ def decide(state: str, o: Obs, c: Cfg) -> Optional[Decision]:
         v = o.cf if o.cf.fresh else o.lan
         if o.gave_back_recently and v.fresh and v.state == 'NORMAL' and not v.holding and o.good_for >= 20:
             return Decision('RESUME', 'the customers were given back, and the other cell no longer holds them')
-        if o.peer_gone_for >= c.resume_after and not lan_vetoes(o) and o.good_for >= 60 and not o.retry_wait:
+        if not o.startup_fenced and o.peer_gone_for >= c.resume_after and not lan_vetoes(o) and o.good_for >= 60 and not o.retry_wait:
             return Decision('RESUME_STALE', 'the cell holding this one has been gone for a while: serving from here, and replaying what it journalled here')
         if (o.good_for >= c.failback_stable_after and not o.retry_wait and v.fresh and v.state == 'HOLDING'
                 and v.holding == c.cell and v.healthy and v.fb_ready):
