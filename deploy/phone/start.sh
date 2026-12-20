@@ -17,6 +17,7 @@ LOGS="$HERE/logs"
 SETTLE=${SPROUT_SETTLE_SECONDS:-300}
 MIN_FREE_MB=${SPROUT_MIN_FREE_MB:-600}
 GAP=${SPROUT_START_GAP_SECONDS:-20}       # after each piece is healthy, before the next
+STALE_STATE=${SPROUT_STALE_STATE_SECONDS:-600}  # saved cell state older than this starts fenced until cellwatch checks
 export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2"   # fewer compiler and GC threads per JVM
 mkdir -p "$LOGS"
 
@@ -51,6 +52,40 @@ healthy() {
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 booted_for() { python3 -c 'import time; print(int(time.clock_gettime(time.CLOCK_BOOTTIME)))'; }
 free_mb() { free -m | awk 'NR==2 {print $7}'; }
+
+# ADR-027: if this cell was away long enough for the other cell to take over, do not serve or take writes until cellwatch checks
+fence_if_stale() {
+  [ "${STALE_STATE:-0}" -gt 0 ] 2>/dev/null || return 0
+  age=$(python3 - "$STALE_STATE" "$HOME/sprout/cells/status.json" "$HOME/sprout/cells/state.json" "$HOME/sprout/journal/fenced" "$HOME/sprout/cells/routes.conf" <<'PY'
+import os, sys, time
+limit, status_f, state_f, fence_f, routes_f = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+mtimes = [os.path.getmtime(p) for p in (status_f, state_f) if os.path.exists(p)]
+if not mtimes:
+    sys.exit(0)
+age = int(time.time() - max(mtimes))
+if age <= limit:
+    sys.exit(0)
+# only a cell that thinks it is NORMAL can have been replaced while away; one HOLDING the other is the copy everyone needs
+try:
+    import json
+    saved = json.load(open(state_f, encoding="utf-8")).get("state", "NORMAL")
+except (OSError, ValueError):
+    saved = "NORMAL"
+if saved != "NORMAL":
+    sys.exit(0)
+os.makedirs(os.path.dirname(fence_f), exist_ok=True)
+os.makedirs(os.path.dirname(routes_f), exist_ok=True)
+open(fence_f, "a").close()
+tmp = f"{routes_f}.{os.getpid()}.tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.write("# Written by start.sh: saved cell state is stale; forwarding until cellwatch checks with the peer.\n"
+            "map $http_x_sprout_cell $sprout_route {\n    default peer;\n    a peer;\n    b peer;\n}\n")
+os.replace(tmp, routes_f)
+print(age)
+PY
+  )
+  [ -n "$age" ] && log "saved cell state is ${age}s old (>${STALE_STATE}s): starting fenced and forwarding to peer until cellwatch checks"
+}
 
 pid_file() { echo "$LOGS/$1.pid"; }
 # a process and everything below it, deepest first. nginx's master has workers under it: killing only the master left
@@ -110,6 +145,8 @@ start_piece() {
   sleep "$GAP"
 }
 
+[ "${1:-}" = "--fence-if-stale" ] && { fence_if_stale; exit 0; }
+
 # 1. let the phone finish booting
 up=$(booted_for)
 if [ "$up" -lt "$SETTLE" ]; then
@@ -118,6 +155,7 @@ if [ "$up" -lt "$SETTLE" ]; then
 fi
 
 # 2. one piece at a time
+fence_if_stale
 for name in $PIECES; do
   if healthy "$name"; then log "$name already answering; not starting another"; continue; fi
   if ! start_piece "$name"; then

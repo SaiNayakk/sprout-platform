@@ -147,6 +147,27 @@ class ReturningCell(unittest.TestCase):
         o = Obs(cf=PeerView(fresh=False, state='HOLDING', holding='a'))
         self.assertFalse(peer_holds_me(o, A))
 
+    def test_2026_12_18_a_cell_started_fenced_stays_fenced_while_peer_is_unreachable(self):
+        """A returning cell whose saved state was stale must not unfence on the 210 s timer without hearing from the peer."""
+        o = Obs(good_for=999, peer_seen=True, startup_fenced=True)
+        self.assertIsNone(act('FENCED', o))
+
+    def test_a_cell_started_fenced_unfences_once_a_fresh_peer_sees_it_not_held(self):
+        self.assertEqual(act('FENCED', Obs(good_for=30, peer_seen=True, startup_fenced=True, cf=alive('NORMAL', peer_ok_for=15))), 'UNFENCE')
+        self.assertEqual(act('FENCED', Obs(good_for=30, peer_seen=True, startup_fenced=True, lan=alive('FENCED', peer_ok_for=15))), 'UNFENCE')
+
+    def test_a_cell_started_fenced_becomes_taken_over_when_peer_holds_it(self):
+        o = Obs(good_for=999, peer_seen=True, startup_fenced=True, cf=alive('HOLDING', holding='a'))
+        self.assertEqual(act('FENCED', o), 'TAKEN_OVER')
+
+    def test_a_cell_started_fenced_waits_while_peer_is_taking_it_over(self):
+        o = Obs(good_for=999, peer_seen=True, startup_fenced=True, cf=alive('TAKING_OVER', peer_ok_for=60))
+        self.assertIsNone(act('FENCED', o))
+
+    def test_a_taken_over_cell_with_stale_startup_state_waits_for_peer_before_resume_stale(self):
+        self.assertIsNone(act('TAKEN_OVER', Obs(peer_gone_for=999, good_for=120, startup_fenced=True)))
+        self.assertEqual(act('TAKEN_OVER', Obs(peer_gone_for=999, good_for=120, startup_fenced=False)), 'RESUME_STALE')
+
 
 class StaleClaims(unittest.TestCase):
     def test_after_a_failback_the_holders_last_status_means_nothing(self):
