@@ -104,9 +104,9 @@ the process on Android), and capping Node's heap for the phone's other apps. A s
 `deploy/phone/start.sh`. It waits until the phone has been up five minutes, then starts Postgres, NATS,
 the four hosts and the web app in turn, each only once the one before answers its health check and enough
 memory is free, at a lower priority than the phone's own work. It restarts a piece that dies and backs
-off for ten minutes if pieces keep dying. Before each piece, and so after each one comes up, it reads
-`/proc/meminfo`: below Backseat's stop limits for heavy apps (`~/.backseat/agent/guard.json`; 1200 MB available
-and 75% swap by default) it stops everything it started and exits, rather than push the phone into swap
+off for ten minutes if pieces keep dying. Before each piece it waits until `/proc/meminfo` is above Backseat's
+stop limits for heavy apps (`~/.backseat/agent/guard.json`; 1200 MB available and 75% swap by default). After
+each piece comes up it reads it again, and below those limits it stops everything it started and exits, rather than push the phone into swap
 (2026-12-20: the phone thrashed, its display died, and it had to be force-restarted). Before this, each piece was its own Backseat app; Backseat starts
 all apps together at boot, and the phone rebooted, and rebooted again, under the load (2026-10-08).
 

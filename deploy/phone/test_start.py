@@ -188,14 +188,26 @@ class StartMemoryGuardTests(unittest.TestCase):
         self.meminfo.write_text(meminfo(3000), encoding='utf-8')
         self.assertTrue(self.check().startswith('ok 3000 MB'))
 
-    def test_short_memory_before_the_first_piece_starts_nothing(self):
+    def test_short_memory_before_a_piece_waits_instead_of_stopping(self):
         self.meminfo.write_text(meminfo(900), encoding='utf-8')
-        self.piece('p1')
-        r = subprocess.run([self.sh, str(self.sprout / 'start.sh')], capture_output=True, text=True,
-                           env=self.env(SPROUT_PIECES='p1'), timeout=60)
-        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn('memory is short before starting p1', r.stdout)
-        self.assertFalse((self.sprout / 'p1' / '.healthy').exists())
+        low = meminfo(1000).replace('\n', '\\n')
+        # p1 uses up the memory once it starts, so the run ends with the check after it
+        self.piece('p1', also=f'printf "{low}" > "{self.meminfo.as_posix()}"')
+        p = subprocess.Popen([self.sh, str(self.sprout / 'start.sh')], stdout=subprocess.PIPE, text=True,
+                             env=self.env(SPROUT_PIECES='p1', SPROUT_MEMORY_POLL_SECONDS='1'))
+        lines = []
+        for line in p.stdout:
+            lines.append(line)
+            if 'waiting for memory before p1' in line:
+                self.assertFalse((self.sprout / 'p1' / '.healthy').exists(), 'nothing starts while memory is short')
+                self.meminfo.write_text(meminfo(3000), encoding='utf-8')   # the dip passes
+        p.wait(timeout=60)
+        p.stdout.close()
+        out = ''.join(lines)
+        self.assertIn('waiting for memory before p1: available memory 900 MB < 1200 MB', out)
+        self.assertIn('p1 up after', out)
+        self.assertIn('memory is short after starting p1', out)
+        self.assertEqual(p.returncode, 3, out)
 
     def test_short_memory_after_a_piece_stops_what_it_started_and_starts_no_more(self):
         self.meminfo.write_text(meminfo(3000), encoding='utf-8')

@@ -7,8 +7,8 @@
 # the phone's own boot made Android reboot, and then reboot again (2026-10-08). So this script:
 #   1. waits until the phone has been up a while (SPROUT_SETTLE_SECONDS, default 5 minutes)
 #   2. starts one piece, waits until it answers its health check, then lets it settle before the next
-#   3. starts nothing while memory is short (SPROUT_MIN_FREE_MB, default 600 MB available), and after each piece reads
-#      /proc/meminfo again: below Backseat's stop limits (~/.backseat/agent/guard.json: 1200 MB available, 75% swap by
+#   3. starts nothing while memory is short: it waits until /proc/meminfo is above SPROUT_MIN_FREE_MB (default 600 MB)
+#      and Backseat's stop limits for heavy apps. After each piece comes up it reads it again: below the stop limits (~/.backseat/agent/guard.json: 1200 MB available, 75% swap by
 #      default) it stops everything it started and exits, rather than push the phone into swap (2026-12-20: the phone
 #      thrashed, its display died and it had to be force-restarted)
 #   4. runs everything at a lower priority than the phone's own work, with fewer JVM threads
@@ -22,6 +22,7 @@ MIN_FREE_MB=${SPROUT_MIN_FREE_MB:-600}
 GAP=${SPROUT_START_GAP_SECONDS:-20}       # after each piece is healthy, before the next
 GUARD_FILE=${SPROUT_GUARD_FILE:-$HOME/.backseat/agent/guard.json}   # Backseat's memory limits for heavy apps
 MEMINFO=${SPROUT_MEMINFO:-/proc/meminfo}
+MEMORY_POLL=${SPROUT_MEMORY_POLL_SECONDS:-5}   # how often to look again while waiting for memory
 ABORT_WAIT=${SPROUT_ABORT_WAIT_SECONDS:-300}   # after stopping for memory, before exiting (Backseat may start this again)
 STALE_STATE=${SPROUT_STALE_STATE_SECONDS:-600}  # saved cell state older than this starts fenced until cellwatch checks
 export JAVA_TOOL_OPTIONS="-XX:ActiveProcessorCount=2"   # fewer compiler and GC threads per JVM
@@ -169,24 +170,24 @@ memory_abort() {
   sleep "$ABORT_WAIT" & wait $!
   exit 3
 }
-# before each piece, and so after each one has come up: read /proc/meminfo, and stop everything if it is below the limits
-check_memory() {
-  m=$(memory_check)
-  case "$m" in low\ *) memory_abort "$1" "${m#low }" ;; esac
-}
 trap stop_all TERM INT
 
+# before a piece: wait (not stop) until memory is above both SPROUT_MIN_FREE_MB and Backseat's stop limits, so a dip that
+# passes doesn't stop Sprout; only the check after a piece has come up stops everything
 wait_for_memory() {
   i=0
-  while [ "$(free_mb)" -lt "$MIN_FREE_MB" ]; do
-    [ $((i % 12)) -eq 0 ] && log "waiting for memory before $1: $(free_mb) MB available, want $MIN_FREE_MB"
-    i=$((i + 1)); sleep 5
+  while :; do
+    m=$(memory_check)
+    case "$m" in low\ *) why="${m#low }" ;; *) why="" ;; esac
+    [ -z "$why" ] && [ "$(free_mb)" -lt "$MIN_FREE_MB" ] 2>/dev/null && why="$(free_mb) MB available, want $MIN_FREE_MB"
+    [ -z "$why" ] && return 0
+    [ $((i % 12)) -eq 0 ] && log "waiting for memory before $1: $why"
+    i=$((i + 1)); sleep "$MEMORY_POLL"
   done
 }
 
 start_piece() {
   wait_for_memory "$1"
-  check_memory "before starting $1"
   f="$LOGS/$1.log"
   [ -f "$f" ] && [ "$(wc -c < "$f")" -gt 10485760 ] && mv -f "$f" "$f.1"   # keep logs to 10 MB each
   (cd "$(dir_of "$1")" && exec nice -n 10 sh run.sh >> "$f" 2>&1) &
