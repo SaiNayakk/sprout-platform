@@ -114,5 +114,124 @@ class StartPreFenceTests(unittest.TestCase):
         self.assertTrue((self.journal / 'fenced').exists())
 
 
+def meminfo(available_mb, swap_total_mb=4096, swap_free_mb=4096):
+    return (f"MemTotal:        7590000 kB\nMemFree:          150000 kB\nMemAvailable:   {available_mb * 1024} kB\n"
+            f"SwapTotal:       {swap_total_mb * 1024} kB\nSwapFree:        {swap_free_mb * 1024} kB\n")
+
+
+class StartMemoryGuardTests(unittest.TestCase):
+    """start.sh reads /proc/meminfo after each piece and stops what it started when memory is short (2026-12-20)."""
+
+    def setUp(self):
+        self.sh = find_sh()
+        if not self.sh:
+            self.skipTest('sh not available')
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.home = root / 'home'
+        self.home.mkdir()
+        # a copy of start.sh in its own folder, with stand-in pieces beside it, as ~/sprout is laid out on the phone
+        self.sprout = root / 'sprout'
+        self.sprout.mkdir()
+        shutil.copy(START_SH, self.sprout / 'start.sh')
+        self.meminfo = root / 'meminfo'
+        self.guard = root / 'guard.json'
+        self.bin_dir = root / 'bin'
+        self.bin_dir.mkdir()
+        if os.name == 'nt':
+            (self.bin_dir / 'python3').write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n', encoding='utf-8')
+        else:
+            (self.bin_dir / 'python3').symlink_to(sys.executable)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def piece(self, name, also=''):
+        """A stand-in piece: healthy once started (it touches .healthy), then it sleeps a while."""
+        d = self.sprout / name
+        d.mkdir()
+        (d / 'run.sh').write_text(f'touch .healthy\n{also}\nexec sleep 20\n', encoding='utf-8', newline='\n')
+
+    def env(self, **extra):
+        env = dict(os.environ)
+        env.update({'HOME': str(self.home), 'PATH': f"{self.bin_dir}{os.pathsep}{env.get('PATH', '')}",
+                    'SPROUT_MEMINFO': str(self.meminfo), 'SPROUT_GUARD_FILE': str(self.guard),
+                    'SPROUT_SETTLE_SECONDS': '0', 'SPROUT_START_GAP_SECONDS': '0', 'SPROUT_ABORT_WAIT_SECONDS': '0',
+                    'SPROUT_MIN_FREE_MB': '0', 'SPROUT_STALE_STATE_SECONDS': '0'})
+        env.update(extra)
+        return env
+
+    def check(self):
+        return subprocess.run([self.sh, str(self.sprout / 'start.sh'), '--check-memory'], capture_output=True, text=True,
+                              env=self.env()).stdout.strip()
+
+    def test_reads_available_memory_and_swap(self):
+        self.meminfo.write_text(meminfo(3300, 4096, 3072), encoding='utf-8')
+        self.assertEqual(self.check(), 'ok 3300 MB available, swap 25%')
+
+    def test_low_available_memory_and_high_swap_are_both_reported(self):
+        self.meminfo.write_text(meminfo(1100, 4096, 820), encoding='utf-8')
+        out = self.check()
+        self.assertTrue(out.startswith('low '), out)
+        self.assertIn('available memory 1100 MB < 1200 MB', out)
+        self.assertIn('swap 80% > 75%', out)
+
+    def test_limits_come_from_guard_json(self):
+        self.meminfo.write_text(meminfo(1500), encoding='utf-8')
+        self.assertTrue(self.check().startswith('ok '))
+        self.guard.write_text('{"stop_below_available_mb": 2000, "start_min_available_mb": 2500}', encoding='utf-8')
+        self.assertIn('available memory 1500 MB < 2000 MB', self.check())
+
+    def test_unreadable_meminfo_or_bad_guard_json_does_not_block(self):
+        self.guard.write_text('not json', encoding='utf-8')
+        self.assertEqual(self.check(), 'ok memory unknown')
+        self.meminfo.write_text(meminfo(3000), encoding='utf-8')
+        self.assertTrue(self.check().startswith('ok 3000 MB'))
+
+    def test_short_memory_before_the_first_piece_starts_nothing(self):
+        self.meminfo.write_text(meminfo(900), encoding='utf-8')
+        self.piece('p1')
+        r = subprocess.run([self.sh, str(self.sprout / 'start.sh')], capture_output=True, text=True,
+                           env=self.env(SPROUT_PIECES='p1'), timeout=60)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn('memory is short before starting p1', r.stdout)
+        self.assertFalse((self.sprout / 'p1' / '.healthy').exists())
+
+    def test_short_memory_after_a_piece_stops_what_it_started_and_starts_no_more(self):
+        self.meminfo.write_text(meminfo(3000), encoding='utf-8')
+        # starting p1 uses up the memory: the check after it finds 1000 MB
+        low = meminfo(1000).replace('\n', '\\n')
+        self.piece('p1', also=f'printf "{low}" > "{self.meminfo.as_posix()}"')
+        self.piece('p2')
+        r = subprocess.run([self.sh, str(self.sprout / 'start.sh')], capture_output=True, text=True,
+                           env=self.env(SPROUT_PIECES='p1 p2'), timeout=60)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn('p1 up after', r.stdout)
+        self.assertIn('memory is short after starting p1 (available memory 1000 MB < 1200 MB)', r.stdout)
+        self.assertFalse((self.sprout / 'p2' / '.healthy').exists(), 'p2 must not be started')
+        self.assertEqual(list((self.sprout / 'logs').glob('*.pid')), [], 'what it started is stopped')
+
+    @unittest.skipIf(os.name == 'nt', 'signals to sh need a POSIX system')
+    def test_enough_memory_starts_every_piece_in_order(self):
+        self.meminfo.write_text(meminfo(3000), encoding='utf-8')
+        self.piece('p1')
+        self.piece('p2')
+        p = subprocess.Popen([self.sh, str(self.sprout / 'start.sh')], stdout=subprocess.PIPE, text=True,
+                             env=self.env(SPROUT_PIECES='p1 p2'))
+        lines = []
+        try:
+            for line in p.stdout:
+                lines.append(line)
+                if 'Sprout is up' in line:
+                    break
+        finally:
+            p.terminate()
+            p.wait(timeout=30)
+        out = ''.join(lines)
+        self.assertIn('Sprout is up', out)
+        self.assertLess(out.index('p1 up after'), out.index('p2 up after'))
+        self.assertIn('3000 MB available, swap 0%', out)
+
+
 if __name__ == '__main__':
     unittest.main()
