@@ -125,6 +125,10 @@ trading host and checks that sign-in doesn't notice.
 local Maven repository; the host builds from that. It always rebuilds, so nothing from a working tree
 can stand in for the tag.
 
+In CI, what a tag built is kept under the commit the tag points to, and reused while the tag still points
+there. The tag is looked up on GitHub every run, so a moved tag is built again. Run locally, the script
+keeps nothing and always rebuilds.
+
 **Why.** Releases were published by JitPack, which builds artifacts from git tags. On 2026-10-04/05 its
 builds broke: first it ran every build on Java 8, then builds of the gateway's tags and commits failed
 intermittently inside Maven itself. Four releases never published and others only by commit (see
