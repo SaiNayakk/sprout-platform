@@ -116,7 +116,7 @@ services:
       OMS_ACCOUNTS_URL: http://money:8104
       OMS_LEDGER_URL: http://money:8106
       OMS_EXCHANGE_URL: http://street:8108
-      OMS_RMS_EVERY: 1s
+      OMS_RMS_EVERY: ${OMS_RMS_EVERY:-1s}
       PLANS_DB_URL: jdbc:postgresql://postgres:5432/sprout?currentSchema=plans
       PLANS_DB_PASSWORD: preprod-only-not-a-secret
       PLANS_BIND: 0.0.0.0

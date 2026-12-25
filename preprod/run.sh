@@ -94,6 +94,12 @@ kill $sampler 2>/dev/null
 log "Chaos experiments"
 python "$ROOT/preprod/chaos.py" "$OUT" || status=1
 
+if [ "$KEEP" = true ] || [ "$CAPACITY" = true ]; then
+  # SETTLE-01 leaves the market running fast: put the normal speed back for whatever comes next
+  "${COMPOSE[@]}" logs --no-color trading > "$OUT/trading-settlement.log" 2>&1
+  "${COMPOSE[@]}" up -d --no-deps --wait trading >/dev/null 2>&1 || status=1
+fi
+
 log "Collecting evidence"
 "${COMPOSE[@]}" logs --no-color edge > "$OUT/edge.log" 2>&1
 for host in trading money street; do "${COMPOSE[@]}" logs --no-color $host > "$OUT/$host.log" 2>&1; done
