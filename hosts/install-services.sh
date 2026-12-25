@@ -19,18 +19,20 @@ hosts=("$@")
 # every folder with a pom.xml is a host (common/ holds shared code, not a manifest)
 [ ${#hosts[@]} -eq 0 ] && hosts=($(cd "$ROOT" && for d in */; do [ -f "$d/pom.xml" ] && echo "${d%/}"; done))
 
-for host in "${hosts[@]}"; do
-  grep -o '<sprout-[a-z-]*\.version>[^<]*<' "$ROOT/$host/pom.xml" | sed 's/<\(sprout-[a-z-]*\)\.version>\(.*\)</\1 \2/' |
-  while read -r service version; do
-    echo "$service $version: building tag v$version"
-    git -c advice.detachedHead=false clone -q --depth 1 --branch "v$version" "https://github.com/SaiNayakk/$service.git" "$WORK/$service-$version"
-    built=$(cd "$WORK/$service-$version" && sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' pom.xml | sed -n 2p)
-    if [ "$built" != "$version" ]; then
-      echo "tag v$version of $service declares version $built; refusing to install it as $version" >&2
-      exit 1
-    fi
-    # a host uses a service's plain jar, never its runnable one: not repackaging saves about 70 MB each
-    (cd "$WORK/$service-$version" && mvn -q -B install -DskipTests -Dspring-boot.repackage.skip=true)
-    rm -rf "$WORK/$service-$version"   # one at a time, so the disk never holds all of them
-  done
-done
+# every release the manifests name, once: the cell host names all of the other hosts' services again
+releases="$(for host in "${hosts[@]}"; do
+  grep -o '<sprout-[a-z-]*\.version>[^<]*<' "$ROOT/$host/pom.xml" | sed 's/<\(sprout-[a-z-]*\)\.version>\(.*\)</\1 \2/'
+done | sort -u)"
+
+while read -r service version; do
+  echo "$service $version: building tag v$version"
+  git -c advice.detachedHead=false clone -q --depth 1 --branch "v$version" "https://github.com/SaiNayakk/$service.git" "$WORK/$service-$version"
+  built=$(cd "$WORK/$service-$version" && sed -n 's:.*<version>\([^<]*\)</version>.*:\1:p' pom.xml | sed -n 2p)
+  if [ "$built" != "$version" ]; then
+    echo "tag v$version of $service declares version $built; refusing to install it as $version" >&2
+    exit 1
+  fi
+  # a host uses a service's plain jar, never its runnable one: not repackaging saves about 70 MB each
+  (cd "$WORK/$service-$version" && mvn -q -B install -DskipTests -Dspring-boot.repackage.skip=true </dev/null)
+  rm -rf "$WORK/$service-$version"   # one at a time, so the disk never holds all of them
+done <<< "$releases"
