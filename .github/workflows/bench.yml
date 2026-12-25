@@ -1,0 +1,25 @@
+name: Startup benchmark
+on:
+  push:
+    branches: ['bench/**']
+permissions:
+  contents: read
+env:
+  SERVICE_CACHE: /home/runner/.cache/sprout-services
+jobs:
+  startup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21', cache: maven }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/sprout-services
+          key: services-${{ runner.os }}-java21-${{ hashFiles('hosts/*/pom.xml', 'hosts/install-services.sh') }}
+      - run: hosts/install-services.sh
+      - run: for h in edge trading money street; do mvn -q -B -f hosts/$h/pom.xml -DskipTests package; done
+      - run: |
+          mkdir -p preprod/out/keys && java deploy/phone/KeyGen.java preprod/out/keys/signing.pem && chmod 644 preprod/out/keys/signing.pem
+          python3 bench/startup.py 5

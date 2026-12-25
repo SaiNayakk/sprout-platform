@@ -1,0 +1,19 @@
+FROM eclipse-temurin:21-jre-alpine AS unpack
+ARG HOST
+COPY hosts/${HOST}/target/${HOST}-host.jar /host.jar
+RUN java -Djarmode=tools -jar /host.jar extract --destination /out
+
+FROM eclipse-temurin:21-jre-alpine AS unpacked
+ARG XMX=160m
+RUN addgroup -S sprout && adduser -S sprout -G sprout
+WORKDIR /app
+RUN chown sprout:sprout /app
+COPY --from=unpack /out/ /app/
+USER sprout
+ENV JAVA_OPTS="-XX:+UseSerialGC -Xms32m -Xmx${XMX} -Xss512k -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=48m -XX:TieredStopAtLevel=1"
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/host.jar"]
+
+FROM unpacked AS archived
+# there is no database here, so the host stops at its first use of one; what it loaded until then is archived
+RUN timeout 120 java $JAVA_OPTS -XX:ArchiveClassesAtExit=/app/host.jsa -jar /app/host.jar > /tmp/train.log 2>&1; tail -c 1500 /tmp/train.log; ls -l /app; test -s /app/host.jsa
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -XX:SharedArchiveFile=/app/host.jsa -jar /app/host.jar"]
