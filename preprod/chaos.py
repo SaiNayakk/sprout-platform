@@ -558,8 +558,23 @@ def lines_where(day, condition=None):
                f"WHERE s.trade_date = '{day}'{extra}")
 
 
+# Settlement waits for the next session to begin. At the 30x the tests need, that is up to 13 minutes of
+# nothing happening, so the wait runs at 300x. Square-off has a 10-minute market window: 2 s at 300x, so
+# the risk round runs four times as often to keep several rounds inside it.
+SETTLE_MARKET = {"MARKETDATA_SPEED": "300", "OMS_RMS_EVERY": "250ms"}
+
+
+def fast_market():
+    """Recreates the trading host with a faster market. Nothing else is under test from here on."""
+    with open(os.path.join(sys.argv[1], "trading-before-settlement.log"), "w", encoding="utf-8") as f:
+        f.write(compose("logs", "--no-color", "trading", check=False).stdout)   # recreating discards them
+    os.environ.update(SETTLE_MARKET)
+    compose("up", "-d", "--no-deps", "--wait", "trading")
+
+
 def settle_01():
     """The first trade date of the run (the E2E suite's) settles T+1, end to end."""
+    fast_market()
     first = sql_text("SELECT MIN(trade_date)::text FROM oms.orders WHERE status = 'FILLED'")
     if not first:
         raise RuntimeError("no trades to settle")
