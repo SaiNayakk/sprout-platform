@@ -1,16 +1,33 @@
-# A host as it runs on the phone: same jar, same JVM flags, same memory budget (set by the compose
+# A host as it runs on the phone: same classes, same JVM flags, same memory budget (set by the compose
 # file). Built from the host jar, whose pom pins the exact service versions.
 #   docker build --build-arg HOST=edge --build-arg XMX=160m ...
-FROM eclipse-temurin:21-jre-alpine
-
-ARG HOST
+#
+# Two things here only make it start sooner (measured: 16-37% sooner, and 6-20 MB smaller):
+#   - the jar is unpacked, so classes aren't read out of jars inside a jar;
+#   - the classes it loads are kept, already parsed, in an archive the JVM maps in at start. If the
+#     archive doesn't suit the JVM's flags, the JVM ignores it and starts the ordinary way.
+FROM eclipse-temurin:21-jre-alpine AS base
 ARG XMX=160m
-RUN addgroup -S sprout && adduser -S sprout -G sprout
+RUN addgroup -S sprout && adduser -S sprout -G sprout && mkdir /app && chown sprout:sprout /app
 WORKDIR /app
-COPY hosts/${HOST}/target/${HOST}-host.jar /app/host.jar
 USER sprout
-
 # The tuned flags measured on the phone (see the docs: Decisions, ADR-003).
 ENV JAVA_OPTS="-XX:+UseSerialGC -Xms32m -Xmx${XMX} -Xss512k -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=48m -XX:TieredStopAtLevel=1"
 
+# The host as one jar (--target jar): for preprod/shapes, which picks one service out of it.
+FROM base AS jar
+ARG HOST
+COPY hosts/${HOST}/target/${HOST}-host.jar /app/host.jar
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/host.jar"]
+
+FROM eclipse-temurin:21-jre-alpine AS unpack
+ARG HOST
+COPY hosts/${HOST}/target/${HOST}-host.jar /host.jar
+RUN java -Djarmode=tools -jar /host.jar extract --destination /out
+
+FROM base
+COPY --from=unpack /out/ /app/
+# There is no database during a build, so the host stops where it first needs one. The classes it has
+# loaded by then are most of them, and are what the archive holds.
+RUN timeout 120 java $JAVA_OPTS -XX:ArchiveClassesAtExit=/app/host.jsa -jar /app/host.jar >/dev/null 2>&1; test -s /app/host.jsa
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -XX:SharedArchiveFile=/app/host.jsa -jar /app/host.jar"]

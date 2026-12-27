@@ -124,6 +124,7 @@ def per_service(base):
             colocated = {k: f'http://{v}:{PORTS_BY_NAME[v]}' for k, v in COLOCATED.items()}
             one['environment'] = readdress({**one['environment'], **colocated, 'SPROUT_SERVICE': name}, own_ports={port})
             one['entrypoint'] = ['sh', '-c', SERVICE_MAIN]
+            one['build'] = {**one['build'], 'target': 'jar'}   # one service is picked out of the whole jar
             one['healthcheck'] = health([HEALTH.get(name, port)])
             one['ports'] = [p for p in s.get('ports', []) if p.split(':')[-1] == str(port)]
             if name != 'identity':

@@ -14,6 +14,9 @@ on:
 permissions:
   contents: read
 
+env:
+  SERVICE_CACHE: /home/runner/.cache/sprout-services
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -25,6 +28,11 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - uses: actions/cache@v4   # services already built, by the commit their release tag points to
+        with:
+          path: ~/.cache/sprout-services
+          key: services-${{ runner.os }}-java21-${{ hashFiles('hosts/*/pom.xml', 'hosts/install-services.sh') }}
+          restore-keys: services-${{ runner.os }}-java21-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -51,6 +59,7 @@ jobs:
           for f in deploy/cells/*.sh; do bash -n "$f"; done
           python -m py_compile deploy/cells/cellwatch.py deploy/cells/cw_env.py deploy/cells/cw_logic.py deploy/cells/cw_ops.py deploy/cells/cw_failback.py deploy/cells/cw_witness.py deploy/cells/dockerctl.py deploy/cells/standby_env.py
           python -m unittest discover -s deploy/cells -p 'test_cw_*.py'
+          python -m unittest discover -s hosts -p 'test_*.py'
           python hosts/check-cell-manifest.py
           npm test --prefix deploy/witness   # the witness Worker, with Node's own test runner: no dependencies
       - name: The laptop deployment still renders from pre-prod's compose file
@@ -74,6 +83,11 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - uses: actions/cache@v4   # services already built, by the commit their release tag points to
+        with:
+          path: ~/.cache/sprout-services
+          key: services-${{ runner.os }}-java21-${{ hashFiles('hosts/*/pom.xml', 'hosts/install-services.sh') }}
+          restore-keys: services-${{ runner.os }}-java21-
       - name: "Pre-prod: create, end-to-end, performance, chaos, destroy"
         run: |
           if [ "${{ inputs.run_capacity }}" = "true" ]; then
