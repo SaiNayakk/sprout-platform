@@ -26,7 +26,7 @@
     <sprout-payments.version>0.3.0</sprout-payments.version>
     <sprout-ledger.version>0.3.3</sprout-ledger.version>
     <sprout-settlement.version>0.2.2</sprout-settlement.version>
-    <sprout-statements.version>0.2.2</sprout-statements.version>
+    <sprout-statements.version>0.2.3</sprout-statements.version>
     <sprout-recon.version>0.2.2</sprout-recon.version>
     <sprout-goals.version>0.2.0</sprout-goals.version>
   </properties>
