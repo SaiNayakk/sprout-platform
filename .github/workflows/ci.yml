@@ -27,7 +27,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
+      - uses: actions/cache@v4   # not setup-java's: that one starts from nothing whenever a pom changes, and Maven Central then refuses some of the downloads (429)
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/com/github/SaiNayakk
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-${{ github.job }}-
+            maven-${{ runner.os }}-
       - uses: actions/cache@v4   # services already built, by the commit their release tag points to
         with:
           path: ~/.cache/sprout-services
@@ -82,7 +90,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
+      - uses: actions/cache@v4   # not setup-java's: that one starts from nothing whenever a pom changes, and Maven Central then refuses some of the downloads (429)
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/com/github/SaiNayakk
+          key: maven-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-${{ github.job }}-
+            maven-${{ runner.os }}-
       - uses: actions/cache@v4   # services already built, by the commit their release tag points to
         with:
           path: ~/.cache/sprout-services
